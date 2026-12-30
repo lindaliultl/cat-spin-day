@@ -8,9 +8,10 @@ interface WheelProps {
   onSpinEnd: (selectedItem: string) => void;
   spinTrigger: number;
   isMuted?: boolean;
+  emptyLabel?: string;
 }
 
-export const Wheel: React.FC<WheelProps> = ({ items, isSpinning, onSpinEnd, spinTrigger, isMuted }) => {
+export const Wheel: React.FC<WheelProps> = ({ items, isSpinning, onSpinEnd, spinTrigger, isMuted, emptyLabel }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [rotation, setRotation] = useState(0);
   // Initializing with undefined to satisfy TypeScript's requirement for 1 argument in some configurations
@@ -180,6 +181,9 @@ export const Wheel: React.FC<WheelProps> = ({ items, isSpinning, onSpinEnd, spin
         height={800} 
         className="w-full h-full"
       />
+      {items.length === 0 && emptyLabel && (
+        <p className="absolute inset-0 grid place-items-center text-[11px] font-light italic text-gray-500">{emptyLabel}</p>
+      )}
     </div>
   );
 };

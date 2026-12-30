@@ -5,9 +5,37 @@ import { EXAMPLE_ITEMS, GENTLE_MESSAGES, CAT_QUOTES } from './constants';
 import { Cat } from './components/Cat';
 import { Wheel } from './components/Wheel';
 
-const App: React.FC = () => {
-  const [items, setItems] = useState<Activity[]>([]);
-  const [completedItems, setCompletedItems] = useState<Activity[]>([]);
+const CUSTOM_WHEEL_HASH = '#new-wheel';
+const CUSTOM_RESULT_TITLE = 'You got…';
+const ORIGINAL_ITEMS_KEY = 'cat-spin-items-v3';
+const COMPLETED_ITEMS_KEY = 'cat-spin-completed-v3';
+const CUSTOM_ITEMS_KEY = 'cat-spin-custom-items-v1';
+
+const readItems = (key: string): Activity[] | null => {
+  try {
+    const saved = localStorage.getItem(key);
+    const parsed = saved === null ? null : JSON.parse(saved);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const WheelPage: React.FC<{ custom?: boolean }> = ({ custom = false }) => {
+  const itemsKey = custom ? CUSTOM_ITEMS_KEY : ORIGINAL_ITEMS_KEY;
+  const [items, setItems] = useState<Activity[]>(() => {
+    const saved = readItems(itemsKey);
+    if (custom) {
+      return (saved ?? []).filter(item => typeof item?.id === 'string' && typeof item.text === 'string' && item.text.trim());
+    }
+    return saved ?? EXAMPLE_ITEMS.map(text => ({
+      id: Math.random().toString(36).substr(2, 9),
+      text
+    }));
+  });
+  const [completedItems, setCompletedItems] = useState<Activity[]>(() =>
+    custom ? [] : readItems(COMPLETED_ITEMS_KEY) ?? []
+  );
   const [newItem, setNewItem] = useState('');
   const [isSpinning, setIsSpinning] = useState(false);
   const [spinResult, setSpinResult] = useState<SpinResult | null>(null);
@@ -29,44 +57,17 @@ const App: React.FC = () => {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const appRef = useRef<HTMLDivElement>(null);
   const listSectionRef = useRef<HTMLElement>(null);
-  const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const itemRefs = useRef<Record<string, HTMLElement | null>>({});
 
   useEffect(() => {
-    const saved = localStorage.getItem('cat-spin-items-v3');
-    if (saved) {
-      try {
-        setItems(JSON.parse(saved));
-      } catch (e) {
-        initializeExamples();
-      }
-    } else {
-      initializeExamples();
-    }
-
-    const savedCompleted = localStorage.getItem('cat-spin-completed-v3');
-    if (savedCompleted) {
-      try {
-        setCompletedItems(JSON.parse(savedCompleted));
-      } catch (e) {}
-    }
-  }, []);
+    localStorage.setItem(itemsKey, JSON.stringify(items));
+  }, [itemsKey, items]);
 
   useEffect(() => {
-    localStorage.setItem('cat-spin-items-v3', JSON.stringify(items));
-  }, [items]);
+    if (!custom) localStorage.setItem(COMPLETED_ITEMS_KEY, JSON.stringify(completedItems));
+  }, [completedItems, custom]);
 
-  useEffect(() => {
-    // Fixed: Remove redundant stringify call
-    localStorage.setItem('cat-spin-completed-v3', JSON.stringify(completedItems));
-  }, [completedItems]);
-
-  const initializeExamples = () => {
-    const examples = EXAMPLE_ITEMS.map(text => ({
-      id: Math.random().toString(36).substr(2, 9),
-      text
-    }));
-    setItems(examples);
-  };
+  const entriesLocked = custom && (isSpinning || spinResult !== null || eatingId !== null);
 
   const getAudioCtx = () => {
     if (!audioCtxRef.current) {
@@ -110,12 +111,12 @@ const App: React.FC = () => {
 
   const triggerCheer = () => {
     setCatState('cheering');
-    setTimeout(() => setCatState('idle'), 1200);
+    setTimeout(() => setCatState(state => custom && state !== 'cheering' ? state : 'idle'), 1200);
   };
 
   const addItem = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newItem.trim()) return;
+    if (!newItem.trim() || entriesLocked) return;
     const item: Activity = {
       id: Math.random().toString(36).substr(2, 9),
       text: newItem.trim()
@@ -126,8 +127,19 @@ const App: React.FC = () => {
   };
 
   const updateItem = (id: string, text: string) => {
-    setItems(prev => prev.map(item => item.id === id ? { ...item, text } : item));
+    const updatedText = custom ? text.trim() : text;
+    if (!custom || updatedText) {
+      setItems(prev => prev.map(item => item.id === id ? { ...item, text: updatedText } : item));
+    }
     setEditingId(null);
+  };
+
+  const clearItems = () => {
+    if (window.confirm('Clear all entries from this wheel?')) {
+      setItems([]);
+      setNewItem('');
+      setEditingId(null);
+    }
   };
 
   const startDelete = (id: string) => {
@@ -164,6 +176,11 @@ const App: React.FC = () => {
     const app = appRef.current;
     if (!item || !app) return;
 
+    const catXAtTextEnd = (row: DOMRect, container: DOMRect, textWidth: number) => {
+      const textEnd = row.left - container.left + textWidth;
+      return custom ? Math.min(textEnd, row.right - container.left - 48) : textEnd;
+    };
+
     const element = itemRefs.current[id];
     if (element) {
       const rect = element.getBoundingClientRect();
@@ -179,8 +196,7 @@ const App: React.FC = () => {
       const textWidth = tempSpan.offsetWidth;
       document.body.removeChild(tempSpan);
 
-      const startX = rect.left - appRect.left + textWidth;
-      setCatXOffset(startX);
+      setCatXOffset(catXAtTextEnd(rect, appRect, textWidth));
     }
 
     setEatingId(id);
@@ -189,10 +205,17 @@ const App: React.FC = () => {
     setShowBubble(false);
 
     let currentText = item.text;
+    const characters = custom ? Array.from(currentText) : [];
+    const biteSize = Math.max(1, Math.ceil(characters.length / 20));
     
     const eatInterval = setInterval(() => {
       if (currentText.length > 0) {
-        currentText = currentText.slice(0, -1);
+        if (custom) {
+          characters.length = Math.max(0, characters.length - biteSize);
+          currentText = characters.join('');
+        } else {
+          currentText = currentText.slice(0, -1);
+        }
         setEatingText(currentText);
         
         const tempSpan = document.createElement('span');
@@ -208,7 +231,7 @@ const App: React.FC = () => {
         if (el && app) {
           const r = el.getBoundingClientRect();
           const ar = app.getBoundingClientRect();
-          setCatXOffset(r.left - ar.left + currentWidth);
+          if (r.width > 0) setCatXOffset(catXAtTextEnd(r, ar, currentWidth));
         }
       } else {
         clearInterval(eatInterval);
@@ -225,13 +248,13 @@ const App: React.FC = () => {
       setEatingId(null);
       setEatingText('');
       setCatState('idle');
-      setCompletedItems(prev => [...prev, item]);
+      if (!custom) setCompletedItems(prev => [...prev, item]);
       setItems(prev => prev.filter(i => i.id !== item.id));
     }, 1000);
   };
 
   const handleSpin = () => {
-    if (items.length === 0 || isSpinning) return;
+    if (items.length === 0 || isSpinning || entriesLocked) return;
     getAudioCtx();
     setIsSpinning(true);
     setSpinResult(null);
@@ -243,8 +266,8 @@ const App: React.FC = () => {
   };
 
   const handleSpinEnd = (activity: string) => {
-    const randomMsg = GENTLE_MESSAGES[Math.floor(Math.random() * GENTLE_MESSAGES.length)];
-    const catQuote = CAT_QUOTES[Math.floor(Math.random() * CAT_QUOTES.length)];
+    const randomMsg = custom ? '' : GENTLE_MESSAGES[Math.floor(Math.random() * GENTLE_MESSAGES.length)];
+    const catQuote = custom ? '' : CAT_QUOTES[Math.floor(Math.random() * CAT_QUOTES.length)];
     setSpinResult({ activity, message: randomMsg, catQuote });
     setCurrentCatQuote(catQuote);
     setIsSpinning(false);
@@ -255,7 +278,7 @@ const App: React.FC = () => {
     setTimeout(() => {
       setCatState('active');
       setIsResultVisible(true);
-      setTimeout(() => setShowBubble(true), 400);
+      if (!custom) setTimeout(() => setShowBubble(true), 400);
     }, 800);
   };
 
@@ -264,7 +287,7 @@ const App: React.FC = () => {
     setShowBubble(false);
     setIsCatInCenter(false);
     setSpinResult(null);
-    setTimeout(() => setCatState('idle'), 800);
+    setTimeout(() => setCatState(state => custom && state !== 'active' ? state : 'idle'), 800);
   };
 
   // Anchoring the cat default position near the list section header area.
@@ -308,17 +331,23 @@ const App: React.FC = () => {
       >
         <div className="relative">
           <Cat state={catState} className="w-16 h-16 text-black" showHeart={showHeart} />
-          <div className={`absolute left-full ml-2 top-2 transition-all duration-300 ${showBubble ? 'opacity-100 scale-100' : 'opacity-0 scale-90 translate-x-2'}`}>
+          {!custom && <div className={`absolute left-full ml-2 top-2 transition-all duration-300 ${showBubble ? 'opacity-100 scale-100' : 'opacity-0 scale-90 translate-x-2'}`}>
             <div className="relative bg-white border border-gray-100 rounded-2xl px-3 py-1.5 min-w-[80px] max-w-[160px] shadow-lg">
               <p className="text-[10px] font-light text-gray-600 leading-snug">{currentCatQuote}</p>
               <div className="absolute -left-[4px] top-1/2 -translate-y-1/2 w-1.5 h-1.5 bg-white border-r border-b border-gray-100 rotate-45"></div>
             </div>
-          </div>
+          </div>}
         </div>
       </div>
 
       {/* Header */}
       <header className="w-full pt-4 mb-8 flex flex-col items-center text-center relative z-10">
+        <a
+          href={custom ? '#' : CUSTOM_WHEEL_HASH}
+          className="absolute -left-2 -top-2 whitespace-nowrap p-2 text-[10px] font-light text-gray-500 hover:text-black uppercase tracking-widest transition-colors"
+        >
+          {custom ? 'Home' : '+ New Wheel'}
+        </a>
         <button 
           onClick={() => setIsMuted(!isMuted)}
           className="absolute right-0 top-0 p-2 opacity-30 hover:opacity-100 transition-opacity"
@@ -336,7 +365,7 @@ const App: React.FC = () => {
         </button>
         
         {/* 1. Tagline */}
-        <p className="text-[10px] font-light text-gray-400 italic mb-1 mt-2">Make space for what you love.</p>
+        <p aria-hidden={custom || undefined} className="text-[10px] font-light text-gray-400 italic mb-1 mt-2">{custom ? '\u00a0' : 'Make space for what you love.'}</p>
         
         {/* 2. App Title - Darkened as requested */}
         <h1 className="text-sm font-light tracking-[0.2em] uppercase text-gray-800 mb-4">Cat Spin Day</h1>
@@ -350,11 +379,11 @@ const App: React.FC = () => {
 
       {/* Main Wheel Area */}
       <main className="w-full flex flex-col items-center gap-6 mb-12 mt-2">
-        <Wheel items={items} isSpinning={isSpinning} onSpinEnd={handleSpinEnd} spinTrigger={spinTrigger} isMuted={isMuted} />
+        <Wheel items={items} isSpinning={isSpinning} onSpinEnd={handleSpinEnd} spinTrigger={spinTrigger} isMuted={isMuted} emptyLabel={custom ? 'Add entries to spin' : undefined} />
         <button
           onClick={handleSpin}
-          disabled={isSpinning || items.length === 0}
-          className={`px-10 py-2.5 rounded-full border border-gray-50 text-[10px] font-light tracking-[0.2em] uppercase transition-all ${isSpinning || items.length === 0 ? 'opacity-20 cursor-not-allowed' : 'hover:bg-black hover:text-white active:scale-95 hover:shadow-sm'}`}
+          disabled={isSpinning || items.length === 0 || entriesLocked}
+          className={`px-10 py-2.5 rounded-full border border-gray-50 text-[10px] font-light tracking-[0.2em] uppercase transition-all ${isSpinning || items.length === 0 || entriesLocked ? 'opacity-20 cursor-not-allowed' : 'hover:bg-black hover:text-white active:scale-95 hover:shadow-sm'}`}
         >
           {isSpinning ? '...' : 'Spin'}
         </button>
@@ -362,20 +391,87 @@ const App: React.FC = () => {
 
       {/* Result Modal Overlay */}
       {isResultVisible && spinResult && (
-        <div className="fixed inset-0 z-[60] bg-white/95 backdrop-blur-sm flex items-center justify-center p-8 fade-in">
-          <div className="max-w-xs w-full text-center space-y-6 pt-12">
+        <div
+          role={custom ? 'dialog' : undefined}
+          aria-modal={custom || undefined}
+          aria-label={custom ? CUSTOM_RESULT_TITLE : undefined}
+          className="fixed inset-0 z-[60] bg-white/95 backdrop-blur-sm flex items-center justify-center p-8 fade-in"
+        >
+          <div className={`max-w-xs w-full text-center space-y-6 pt-12${custom ? ' max-h-full overflow-y-auto' : ''}`}>
             <div className="space-y-3">
-              <div className="text-[10px] font-light text-gray-400 uppercase tracking-[0.3em]">Today's Pick</div>
-              <div className="text-xl font-light text-gray-900 leading-tight">{spinResult.activity}</div>
+              <div className="text-[10px] font-light text-gray-400 uppercase tracking-[0.3em]">{custom ? CUSTOM_RESULT_TITLE : "Today's Pick"}</div>
+              <div className={`text-xl font-light text-gray-900 leading-tight${custom ? ' break-words' : ''}`}>{spinResult.activity}</div>
               <div className="w-8 h-px bg-gray-100 mx-auto my-3" />
-              <p className="text-sm font-light text-gray-400 italic">{spinResult.message}</p>
+              <p aria-hidden={custom || undefined} className="text-sm font-light text-gray-400 italic">{custom ? '\u00a0' : spinResult.message}</p>
             </div>
-            <button onClick={closeResult} className="px-10 py-2.5 rounded-full border border-gray-100 text-[10px] font-light uppercase tracking-[0.2em] text-gray-400 hover:text-black hover:border-gray-300 transition-all">Okay</button>
+            <button autoFocus={custom} onClick={closeResult} className="px-10 py-2.5 rounded-full border border-gray-100 text-[10px] font-light uppercase tracking-[0.2em] text-gray-400 hover:text-black hover:border-gray-300 transition-all">Okay</button>
           </div>
         </div>
       )}
 
       {/* List Section */}
+      {custom ? (
+        <section className="w-full border-t border-gray-50 pt-12 pb-12">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-[10px] font-light text-gray-500 uppercase tracking-[0.2em]">Entries</h2>
+            {items.length > 0 && (
+              <button onClick={clearItems} disabled={entriesLocked} className="text-[9px] font-light text-gray-500 hover:text-black tracking-widest uppercase disabled:opacity-30">
+                Clear wheel
+              </button>
+            )}
+          </div>
+          <fieldset disabled={entriesLocked} className="min-w-0">
+            <form onSubmit={addItem} className="mb-8 flex gap-4">
+              <input
+                type="text"
+                aria-label="New entry"
+                value={newItem}
+                onChange={e => setNewItem(e.target.value)}
+                placeholder="Add an entry"
+                className="min-w-0 flex-1 bg-transparent border-b border-gray-300 px-0 py-1 text-sm font-light focus:outline-none focus:border-gray-400 transition-colors placeholder:text-gray-500"
+              />
+              <button type="submit" disabled={!newItem.trim()} className="text-[10px] font-light text-gray-400 hover:text-black uppercase tracking-widest transition-colors disabled:opacity-30">Add</button>
+            </form>
+            <ul className="space-y-0.5 min-h-[120px]">
+              {items.map(item => (
+                <li
+                  key={item.id}
+                  ref={el => { itemRefs.current[item.id] = el; }}
+                  className="relative flex items-center gap-2 border-b border-gray-50 last:border-0"
+                >
+                  {editingId === item.id ? (
+                    <input
+                      autoFocus
+                      aria-label={`Edit ${item.text}`}
+                      defaultValue={item.text}
+                      onBlur={e => updateItem(item.id, e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') e.currentTarget.blur();
+                        if (e.key === 'Escape') setEditingId(null);
+                      }}
+                      className="min-w-0 flex-1 bg-transparent border-b border-gray-300 p-0 text-sm font-light focus:outline-none focus:border-black"
+                    />
+                  ) : (
+                    <button
+                      onClick={() => setEditingId(item.id)}
+                      aria-label={`Edit ${item.text}`}
+                      className={`min-w-0 flex-1 break-words py-2.5 text-left text-sm font-light text-gray-600 hover:text-gray-900 transition-colors ${eatingId === item.id ? 'opacity-0' : ''}`}
+                    >
+                      {item.text}
+                    </button>
+                  )}
+                  {eatingId === item.id && (
+                    <span aria-hidden="true" className="absolute left-0 right-12 top-2.5 truncate text-sm font-light text-gray-400">{eatingText}</span>
+                  )}
+                  <button onClick={() => completeItem(item.id)} aria-label={`Remove ${item.text}`} className="grid h-10 w-11 shrink-0 place-items-center text-gray-500 hover:text-black disabled:opacity-30">
+                    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M18 6L6 18M6 6l12 12" /></svg>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </fieldset>
+        </section>
+      ) : (
       <section ref={listSectionRef} className="w-full border-t border-gray-50 pt-12 pb-12 relative">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-[10px] font-light text-gray-500 uppercase tracking-[0.2em]">Someday List</h2>
@@ -423,12 +519,13 @@ const App: React.FC = () => {
           {items.length === 0 && <p className="text-[11px] font-light text-gray-300 italic py-12 text-center">Your list is empty. Add a curious dream.</p>}
         </div>
       </section>
+      )}
 
-      {/* Big Cat Archive */}
+      {/* Resting cat */}
       <section className="w-full flex flex-col items-center pt-8 border-t border-gray-200 mb-20 relative">
-        <div className="relative w-80 h-80 flex flex-col items-center">
+        <div className={`relative w-80 flex flex-col items-center ${custom ? 'max-w-full aspect-square' : 'h-80'}`}>
           <Cat state="resting" variant="big" className="w-full h-full text-black opacity-[0.05]" />
-          <div className="absolute top-[40%] left-1/2 -translate-x-1/2 w-64 h-36 pointer-events-none overflow-hidden flex flex-col items-center justify-start py-8 px-4">
+          {!custom && <div className="absolute top-[40%] left-1/2 -translate-x-1/2 w-64 h-36 pointer-events-none overflow-hidden flex flex-col items-center justify-start py-8 px-4">
             <div className="flex flex-wrap gap-x-2 gap-y-1 justify-center content-center max-w-full">
               {completedItems.slice().reverse().map((item) => (
                 <span key={item.id} className="text-[9px] font-light text-gray-600/40 whitespace-nowrap italic tracking-tighter fade-in px-1 border-b border-gray-100/10">
@@ -436,13 +533,34 @@ const App: React.FC = () => {
                 </span>
               ))}
             </div>
-          </div>
+          </div>}
         </div>
-        <p className="text-[9px] font-light text-gray-400 tracking-[0.3em] uppercase mt-2">What you've done!</p>
+        {!custom && <p className="text-[9px] font-light text-gray-400 tracking-[0.3em] uppercase mt-2">What you've done!</p>}
       </section>
 
-      <footer className="mt-8 mb-12 text-[9px] font-light text-gray-400 tracking-[0.4em] uppercase text-center opacity-60">A paw-sitive space for you</footer>
+      {!custom && <footer className="mt-8 mb-12 text-[9px] font-light text-gray-400 tracking-[0.4em] uppercase text-center opacity-60">A paw-sitive space for you</footer>}
     </div>
+  );
+};
+
+const App: React.FC = () => {
+  const [hash, setHash] = useState(() => window.location.hash);
+  const custom = hash === CUSTOM_WHEEL_HASH;
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setHash(window.location.hash);
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  return (
+    <>
+      <div hidden={custom}><WheelPage /></div>
+      <div hidden={!custom}><WheelPage custom /></div>
+    </>
   );
 };
 
