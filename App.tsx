@@ -10,6 +10,7 @@ const CUSTOM_RESULT_TITLE = 'You got…';
 const ORIGINAL_ITEMS_KEY = 'cat-spin-items-v3';
 const COMPLETED_ITEMS_KEY = 'cat-spin-completed-v3';
 const CUSTOM_ITEMS_KEY = 'cat-spin-custom-items-v1';
+const CUSTOM_COMPLETED_ITEMS_KEY = 'cat-spin-custom-completed-v1';
 
 const readItems = (key: string): Activity[] | null => {
   try {
@@ -23,6 +24,7 @@ const readItems = (key: string): Activity[] | null => {
 
 const WheelPage: React.FC<{ custom?: boolean }> = ({ custom = false }) => {
   const itemsKey = custom ? CUSTOM_ITEMS_KEY : ORIGINAL_ITEMS_KEY;
+  const completedItemsKey = custom ? CUSTOM_COMPLETED_ITEMS_KEY : COMPLETED_ITEMS_KEY;
   const [items, setItems] = useState<Activity[]>(() => {
     const saved = readItems(itemsKey);
     if (custom) {
@@ -34,7 +36,7 @@ const WheelPage: React.FC<{ custom?: boolean }> = ({ custom = false }) => {
     }));
   });
   const [completedItems, setCompletedItems] = useState<Activity[]>(() =>
-    custom ? [] : readItems(COMPLETED_ITEMS_KEY) ?? []
+    readItems(completedItemsKey) ?? []
   );
   const [newItem, setNewItem] = useState('');
   const [isSpinning, setIsSpinning] = useState(false);
@@ -64,8 +66,8 @@ const WheelPage: React.FC<{ custom?: boolean }> = ({ custom = false }) => {
   }, [itemsKey, items]);
 
   useEffect(() => {
-    if (!custom) localStorage.setItem(COMPLETED_ITEMS_KEY, JSON.stringify(completedItems));
-  }, [completedItems, custom]);
+    localStorage.setItem(completedItemsKey, JSON.stringify(completedItems));
+  }, [completedItemsKey, completedItems]);
 
   const entriesLocked = custom && (isSpinning || spinResult !== null || eatingId !== null);
 
@@ -135,8 +137,9 @@ const WheelPage: React.FC<{ custom?: boolean }> = ({ custom = false }) => {
   };
 
   const clearItems = () => {
-    if (window.confirm('Clear all entries from this wheel?')) {
+    if (window.confirm('Clear this wheel, including entries the cat has eaten?')) {
       setItems([]);
+      setCompletedItems([]);
       setNewItem('');
       setEditingId(null);
     }
@@ -248,7 +251,7 @@ const WheelPage: React.FC<{ custom?: boolean }> = ({ custom = false }) => {
       setEatingId(null);
       setEatingText('');
       setCatState('idle');
-      if (!custom) setCompletedItems(prev => [...prev, item]);
+      setCompletedItems(prev => [...prev, item]);
       setItems(prev => prev.filter(i => i.id !== item.id));
     }, 1000);
   };
@@ -414,7 +417,7 @@ const WheelPage: React.FC<{ custom?: boolean }> = ({ custom = false }) => {
         <section className="w-full border-t border-gray-50 pt-12 pb-12">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-[10px] font-light text-gray-500 uppercase tracking-[0.2em]">Entries</h2>
-            {items.length > 0 && (
+            {(items.length > 0 || completedItems.length > 0) && (
               <button onClick={clearItems} disabled={entriesLocked} className="text-[9px] font-light text-gray-500 hover:text-black tracking-widest uppercase disabled:opacity-30">
                 Clear wheel
               </button>
@@ -525,7 +528,7 @@ const WheelPage: React.FC<{ custom?: boolean }> = ({ custom = false }) => {
       <section className="w-full flex flex-col items-center pt-8 border-t border-gray-200 mb-20 relative">
         <div className={`relative w-80 flex flex-col items-center ${custom ? 'max-w-full aspect-square' : 'h-80'}`}>
           <Cat state="resting" variant="big" className="w-full h-full text-black opacity-[0.05]" />
-          {!custom && <div className="absolute top-[40%] left-1/2 -translate-x-1/2 w-64 h-36 pointer-events-none overflow-hidden flex flex-col items-center justify-start py-8 px-4">
+          <div className="absolute top-[40%] left-1/2 -translate-x-1/2 w-64 max-w-full h-36 pointer-events-none overflow-hidden flex flex-col items-center justify-start py-8 px-4">
             <div className="flex flex-wrap gap-x-2 gap-y-1 justify-center content-center max-w-full">
               {completedItems.slice().reverse().map((item) => (
                 <span key={item.id} className="text-[9px] font-light text-gray-600/40 whitespace-nowrap italic tracking-tighter fade-in px-1 border-b border-gray-100/10">
@@ -533,7 +536,7 @@ const WheelPage: React.FC<{ custom?: boolean }> = ({ custom = false }) => {
                 </span>
               ))}
             </div>
-          </div>}
+          </div>
         </div>
         {!custom && <p className="text-[9px] font-light text-gray-400 tracking-[0.3em] uppercase mt-2">What you've done!</p>}
       </section>
